@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>Sakura Heart </title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0a0205; font-family: sans-serif; cursor: none; }
+        
+        #info {
+            position: absolute; top: 10px; left: 10px; color: #FFC0CB; 
+            background: rgba(20, 0, 5, 0.6); padding: 15px; border-radius: 8px;
+            pointer-events: none; user-select: none; border: 1px solid #FFB6C1;
+            box-shadow: 0 0 15px rgba(255, 182, 193, 0.2);
+            z-index: 200;
+        }
+        h3 { margin: 0 0 5px 0; color: #fff; font-size: 16px; }
+        p { margin: 5px 0; font-size: 14px; color: #ffe6eb; }
+        
+        /* 隐藏画面 */
+        #video-container {
+            display: none; 
+            position: absolute; bottom: 20px; right: 20px;
+            width: 160px; height: 120px;
+            z-index: 10;
+        }
+        #webcam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        
+        #loading {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            color: #FFC0CB; font-size: 20px; text-align: center;
+            pointer-events: none; letter-spacing: 2px;
+            z-index: 200;
+            text-shadow: 0 0 10px #FF69B4;
+        }
+
+        #selection-tip {
+             position: absolute; top: 15%; left: 50%;
+             transform: translateX(-50%);
+             color: #fff; background: rgba(50, 0, 10, 0.6);
+             padding: 10px 25px; border-radius: 30px;
+             display: none; pointer-events: none;
+             border: 1px solid #FFC0CB;
+             font-size: 16px; text-shadow: 0 0 10px #FFB6C1;
+             z-index: 100;
+        }
+
+        #hand-cursor {
+            position: absolute; width: 30px; height: 30px;
+            border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 50%;
+            background: rgba(255, 192, 203, 0.3);
+            box-shadow: 0 0 20px #FFC0CB;
+            pointer-events: none; z-index: 999;
+            transform: translate(-50%, -50%);
+            display: none; transition: width 0.2s, height 0.2s;
+        }
+        .cursor-active {
+            width: 50px !important; height: 50px !important;
+            border-color: #FFB6C1 !important;
+            background: rgba(255, 182, 193, 0.4) !important;
+        }
+    </style>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FontLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/geometries/TextGeometry.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+</head>
+<body>
+
+    <div id="loading">🌸 正在收集深粉星光...<br>请授予摄像头权限</div>
+    <div id="info">
+        <h3>🌸 梦幻互动指南</h3>
+        <p>✊ <b>握拳</b>：聚拢爱心</p>
+        <p>🖐 <b>张手</b>：星光散开</p>
+        <p>👆 <b>悬停</b>：查看照片</p>
+    </div>
+    
+    <div id="video-container"><video id="webcam" playsinline></video></div>
+    <div id="selection-tip"></div>
+    <div id="hand-cursor"></div>
+
+    <script>
+        // ================= 配置区 =================
+        const PHOTO_COUNT = 16; 
+        const IMAGE_URLS = [
+            './assets/1.png', './assets/2.png', './assets/3.png', './assets/4.png',
+            './assets/5.png', './assets/6.png', './assets/7.png', './assets/8.png',
+            './assets/9.png', './assets/10.png', './assets/11.png', './assets/12.png',
+            './assets/13.png', './assets/14.png', './assets/15.png', './assets/16.png'
+        ];
+        const ORNAMENT_COUNT = 2500; 
+        
+        // --- 1. 修改：更深的配色方案 ---
+        const COLOR_DEEP_ROSE  = 0xC71585; // 深玫瑰红
+        const COLOR_HOT_PINK   = 0xFF1493; // 热粉色
+        const COLOR_DUSTY_PINK = 0xDB7093; // 烟熏粉
+
+        // ================= 全局变量 =================
+        let scene, camera, renderer, composer;
+        let particles = []; 
+        let ornaments = []; 
+        let textMesh;
+        let heartGroup; 
+        
+        let raycaster = new THREE.Raycaster(); 
+        let mouse = new THREE.Vector2(); 
+        
+        let selectionTip = document.getElementById('selection-tip');
+        let cursor = document.getElementById('hand-cursor');
+
+        let isHeartForm = true;      
+        let rotationSpeed = 0.002; 
+        let activePhotoIndex = -1;  
+
+        // ================= 初始化 =================
+        function initScene() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0205);
+            scene.fog = new THREE.FogExp2(0x0a0205, 0.002);
+
+            heartGroup = new THREE.Group();
+            scene.add(heartGroup);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 5, 130);
+            camera.lookAt(0, 5, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            // 2. 修改：降低全局曝光度，压暗环境
+            renderer.toneMappingExposure = 0.8; 
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            const ambient = new THREE.AmbientLight(0x444444, 1); // 环境光也调暗一点
+            scene.add(ambient);
+            
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(0, 50, 100);
+            scene.add(dirLight);
+            
+            // 中心光源用深粉色
+            const pinkLight = new THREE.PointLight(COLOR_HOT_PINK, 2.5, 400);
+            pinkLight.position.set(0, 20, 0);
+            scene.add(pinkLight);
+
+            // 后期处理
+            const renderScene = new THREE.RenderPass(scene, camera);
+            // 3. 关键修改：大幅提高辉光阈值到 0.5。
+            // 只有非常亮的光源才会有辉光，照片白色区域不会再糊了。
+            const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.2, 0.5, 0.5);
+            composer = new THREE.EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+
+            createElements();
+            createTitleText(); 
+
+            window.addEventListener('resize', onWindowResize);
+            animate();
+        }
+
+        function createTitleText() {
+            const loader = new THREE.FontLoader();
+            loader.load('https://unpkg.com/three@0.128.0/examples/fonts/helvetiker_bold.typeface.json', function (font) {
+                const textGeo = new THREE.TextGeometry('', {
+                    font: font, size: 7, height: 1,     
+                    curveSegments: 12, bevelEnabled: true, bevelThickness: 0.2, bevelSize: 0.1, bevelSegments: 5
+                });
+                textGeo.computeBoundingBox();
+                const centerOffset = -0.5 * (textGeo.boundingBox.max.x - textGeo.boundingBox.min.x);
+                textGeo.translate(centerOffset, 0, 0);
+
+                const textMat = new THREE.MeshStandardMaterial({
+                    color: COLOR_DUSTY_PINK, 
+                    emissive: COLOR_HOT_PINK,
+                    emissiveIntensity: 0.6, 
+                    metalness: 0.5, roughness: 0.1
+                });
+
+                textMesh = new THREE.Mesh(textGeo, textMat);
+                textMesh.position.set(0, 55, 0); 
+                scene.add(textMesh);
+            });
+        }
+
+        function createElements() {
+            const textureLoader = new THREE.TextureLoader();
+            const textures = IMAGE_URLS.map(url => textureLoader.load(url));
+
+            const photoGeo = new THREE.PlaneGeometry(5, 5); 
+            const frameGeo = new THREE.PlaneGeometry(5.6, 5.6);
+            // 边框用深一点的粉金
+            const frameMat = new THREE.MeshStandardMaterial({ color: COLOR_DUSTY_PINK, metalness: 0.8, roughness: 0.3 });
+
+            for (let i = 0; i < PHOTO_COUNT; i++) {
+                const photoMat = new THREE.MeshStandardMaterial({ 
+                    map: textures[i % textures.length], 
+                    side: THREE.DoubleSide,
+                    roughness: 0.8,
+                    metalness: 0.1
+                });
+                const group = new THREE.Group();
+                group.add(new THREE.Mesh(photoGeo, photoMat)); 
+                const frame = new THREE.Mesh(frameGeo, frameMat);
+                frame.position.z = -0.05;
+                group.add(frame);
+
+                setupHeartPosition(group, i, PHOTO_COUNT, false);
+                group.userData.id = i;
+                group.userData.baseScale = 1.0;
+                
+                heartGroup.add(group);
+                particles.push(group);
+            }
+
+            const orbGeo = new THREE.SphereGeometry(0.25, 8, 8); 
+            
+            for (let i = 0; i < ORNAMENT_COUNT; i++) {
+                const r = Math.random();
+                let c;
+                // 使用新的深色盘
+                if (r < 0.4) c = COLOR_DEEP_ROSE;
+                else if (r < 0.8) c = COLOR_HOT_PINK;
+                else c = COLOR_DUSTY_PINK;
+
+                const mat = new THREE.MeshStandardMaterial({ 
+                    color: c, 
+                    emissive: c, 
+                    // 4. 修改：降低基础发光强度，让颜色更实
+                    emissiveIntensity: 0.3, 
+                    roughness: 0.3, 
+                    metalness: 0.4 
+                });
+                
+                const mesh = new THREE.Mesh(orbGeo, mat);
+                setupHeartPosition(mesh, i, ORNAMENT_COUNT, true);
+                
+                // 降低闪烁的基础亮度和幅度
+                mesh.userData.baseIntensity = 0.3 + Math.random() * 0.4;
+                mesh.userData.sparkleSpeed = Math.random() * 0.1 + 0.1;
+                
+                heartGroup.add(mesh);
+                ornaments.push(mesh);
+            }
+        }
+
+        function setupHeartPosition(obj, index, total, isFilling) {
+            const t = Math.random() * Math.PI * 2;
+            let x = 16 * Math.pow(Math.sin(t), 3);
+            let y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+            let z = 0;
+            
+            const heartSize = 2.0; 
+
+            if (isFilling) {
+                const scale = Math.pow(Math.random(), 0.4); 
+                z = (Math.random() - 0.5) * 12 * scale; 
+                x *= scale * heartSize;
+                y *= scale * heartSize;
+            } else {
+                const scale = 0.9 + Math.random() * 0.1; 
+                z = (Math.random() - 0.5) * 8; 
+                x *= scale * heartSize;
+                y *= scale * heartSize;
+            }
+
+            y += 8;
+
+            const scatterPos = new THREE.Vector3(
+                (Math.random() - 0.5) * 450,
+                (Math.random() - 0.5) * 400,
+                (Math.random() - 0.5) * 300
+            );
+
+            obj.userData.treePos = new THREE.Vector3(x, y, z);
+            obj.userData.scatterPos = scatterPos;
+            obj.userData.velocity = 0.01 + Math.random() * 0.03;
+            
+            obj.position.copy(scatterPos);
+        }
+
+        // ================= 动画与交互 =================
+        function animate(time) {
+            requestAnimationFrame(animate);
+            heartGroup.rotation.y += isHeartForm ? rotationSpeed : rotationSpeed * 0.1;
+            
+            if (textMesh) textMesh.position.y = 55 + Math.sin(time * 0.0015) * 2;
+
+            particles.forEach(group => {
+                let targetPos, targetScale;
+                const isSelected = (!isHeartForm && group.userData.id === activePhotoIndex);
+
+                if (isSelected) {
+                    const worldTarget = new THREE.Vector3(0, 5, -35).applyMatrix4(camera.matrixWorld);
+                    heartGroup.worldToLocal(worldTarget);
+                    
+                    targetPos = worldTarget;
+                    targetScale = 5.0; 
+                    
+                    // 5. 关键修改：选中时，大幅降低边框发光强度
+                    // 从之前的 1.5 降低到 0.15，几乎不发光，只保留颜色
+                    group.children[1].material.emissive.setHex(COLOR_HOT_PINK);
+                    group.children[1].material.emissiveIntensity = 0.15;
+                    
+                    // 确保照片本身完全哑光，不反光不发光
+                    group.children[0].material.emissive.setHex(0x000000);
+                    group.children[0].material.metalness = 0;
+                    group.children[0].material.roughness = 1.0;
+                    
+                    group.lookAt(camera.position);
+                    group.position.lerp(targetPos, 0.1); 
+                } else {
+                    targetPos = isHeartForm ? group.userData.treePos : group.userData.scatterPos;
+                    targetScale = group.userData.baseScale;
+                    
+                    // 普通状态下边框微弱发光
+                    group.children[1].material.emissive.setHex(COLOR_DUSTY_PINK);
+                    group.children[1].material.emissiveIntensity = 0.2;
+
+                    // 恢复照片材质属性
+                    group.children[0].material.metalness = 0.1;
+                    group.children[0].material.roughness = 0.8;
+
+                    group.lookAt(camera.position);
+                    group.position.lerp(targetPos, group.userData.velocity);
+                }
+                
+                const currentScale = group.scale.x;
+                const newScale = THREE.MathUtils.lerp(currentScale, targetScale, 0.1);
+                group.scale.set(newScale, newScale, newScale);
+            });
+
+            ornaments.forEach(mesh => {
+                const target = isHeartForm ? mesh.userData.treePos : mesh.userData.scatterPos;
+                mesh.position.lerp(target, mesh.userData.velocity);
+                const flicker = Math.sin(time * mesh.userData.sparkleSpeed + mesh.id) * 0.5 + 0.5;
+                // 降低闪烁峰值
+                const spike = Math.random() > 0.99 ? 2.0 : 0; 
+                mesh.material.emissiveIntensity = mesh.userData.baseIntensity + flicker * 0.3 + spike;
+            });
+
+            composer.render();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        const loadingElement = document.getElementById('loading');
+        const videoElement = document.getElementById('webcam');
+
+        function onHandsResults(results) {
+            loadingElement.style.display = 'none';
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const thumb = landmarks[4];
+                const index = landmarks[8];
+                const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+                const isOpenHand = (pinchDist > 0.25);
+
+                if (isOpenHand) {
+                    isHeartForm = false; 
+                    cursor.style.display = 'block';
+                    cursor.classList.add('cursor-active'); 
+                    updateCursorAndCheckHover(index); 
+                } else {
+                    isHeartForm = true; 
+                    cursor.style.display = 'none';
+                    activePhotoIndex = -1; 
+                    selectionTip.style.display = 'none';
+                }
+                rotationSpeed = (0.5 - landmarks[0].x) * 0.15; 
+            } else {
+                isHeartForm = true;
+                cursor.style.display = 'none';
+                activePhotoIndex = -1;
+                selectionTip.style.display = 'none';
+            }
+        }
+
+        function updateCursorAndCheckHover(point) {
+            const cursorX = (1 - point.x) * window.innerWidth;
+            const cursorY = point.y * window.innerHeight;
+            cursor.style.left = `${cursorX}px`;
+            cursor.style.top = `${cursorY}px`;
+
+            const ndcX = (1 - point.x) * 2 - 1; 
+            const ndcY = -(point.y * 2) + 1; 
+            mouse.set(ndcX, ndcY);
+            
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(particles, true);
+
+            if (intersects.length > 0) {
+                let targetGroup = intersects[0].object;
+                while(targetGroup.parent && !targetGroup.userData.hasOwnProperty('id')) {
+                    targetGroup = targetGroup.parent;
+                }
+                if (targetGroup.userData.id !== undefined) {
+                    if (activePhotoIndex !== targetGroup.userData.id) {
+                        activePhotoIndex = targetGroup.userData.id;
+                        selectionTip.style.display = 'block';
+                        selectionTip.innerText = `💗 OUR MEMORY #${activePhotoIndex + 1}`;
+                    }
+                }
+            }
+        }
+
+        if (typeof Hands === 'undefined') {
+             alert("MediaPipe 库加载失败，请检查网络！");
+        } else {
+            const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+            hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+            hands.onResults(onHandsResults);
+            
+            const cameraUtils = new Camera(videoElement, {
+                onFrame: async () => { await hands.send({image: videoElement}); },
+                width: 320, height: 240
+            });
+            cameraUtils.start();
+        }
+        
+        initScene();
+
+    </script>
+</body>
+</html>
